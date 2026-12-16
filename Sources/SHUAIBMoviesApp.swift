@@ -1,6 +1,9 @@
 
 import SwiftUI
 import AVKit
+import Foundation
+
+// MARK: - Movie Model
 
 struct Movie: Identifiable {
     let id: String
@@ -8,29 +11,47 @@ struct Movie: Identifiable {
     let year: String
 }
 
+// MARK: - Search Model
+
 @MainActor
 final class MovieSearchModel: ObservableObject {
+
     @Published var movies: [Movie] = []
     @Published var player: AVPlayer?
     @Published var loading = false
     @Published var message = ""
 
     func search(_ term: String) async {
-        guard !term.trimmingCharacters(in: .whitespaces).isEmpty else {
+
+        let query = term.trimmingCharacters(
+            in: .whitespacesAndNewlines
+        )
+
+        guard !query.isEmpty else {
             message = "اكتب اسم الفيلم أولاً"
             return
         }
 
         loading = true
         message = ""
-        defer { loading = false }
+        movies = []
 
-        var components = URLComponents(
+        defer {
+            loading = false
+        }
+
+        guard var components = URLComponents(
             string: "https://archive.org/advancedsearch.php"
-        )!
+        ) else {
+            message = "خطأ في رابط البحث"
+            return
+        }
 
         components.queryItems = [
-            URLQueryItem(name: "q", value: "\(term) AND mediatype:movies"),
+            URLQueryItem(
+                name: "q",
+                value: "\(query) AND mediatype:movies"
+            ),
             URLQueryItem(name: "fl[]", value: "identifier"),
             URLQueryItem(name: "fl[]", value: "title"),
             URLQueryItem(name: "fl[]", value: "year"),
@@ -38,19 +59,34 @@ final class MovieSearchModel: ObservableObject {
             URLQueryItem(name: "output", value: "json")
         ]
 
+        guard let url = components.url else {
+            message = "تعذر إنشاء رابط البحث"
+            return
+        }
+
         do {
+            var request = URLRequest(url: url)
+            request.timeoutInterval = 25
+
             let (data, _) = try await URLSession.shared.data(
-                from: components.url!
+                for: request
             )
 
             let json = try JSONSerialization.jsonObject(
                 with: data
-            ) as! [String: Any]
+            )
 
-            let response = json["response"] as? [String: Any]
-            let docs = response?["docs"] as? [[String: Any]] ?? []
+            guard
+                let root = json as? [String: Any],
+                let response = root["response"] as? [String: Any],
+                let docs = response["docs"] as? [[String: Any]]
+            else {
+                message = "استجابة البحث غير صحيحة"
+                return
+            }
 
             movies = docs.compactMap { item in
+
                 guard let id = item["identifier"] as? String else {
                     return nil
                 }
@@ -58,12 +94,12 @@ final class MovieSearchModel: ObservableObject {
                 return Movie(
                     id: id,
                     title: item["title"] as? String ?? id,
-                    year: "\(item["year"] ?? "")"
+                    year: "\(item["year"] ?? "غير معروف")"
                 )
             }
 
             if movies.isEmpty {
-                message = "لم نعثر على نتائج مجانية"
+                message = "لم نجد أفلاماً في الأرشيف"
             }
 
         } catch {
@@ -71,53 +107,85 @@ final class MovieSearchModel: ObservableObject {
         }
     }
 
+    // MARK: - Video Player
+
     func play(_ movie: Movie) async {
+
         message = "جاري تجهيز الفيديو..."
 
-        do {
-            let url = URL(
-                string: "https://archive.org/metadata/\(movie.id)"
-            )!
+        guard let url = URL(
+            string: "https://archive.org/metadata/\(movie.id)"
+        ) else {
+            message = "رابط الفيلم غير صحيح"
+            return
+        }
 
-            let (data, _) = try await URLSession.shared.data(from: url)
+        do {
+            let (data, _) = try await URLSession.shared.data(
+                from: url
+            )
 
             let json = try JSONSerialization.jsonObject(
                 with: data
-            ) as! [String: Any]
+            )
 
-            let files = json["files"] as? [[String: Any]] ?? []
-
-            let video = files.first { file in
-                let name = file["name"] as? String ?? ""
-                let format = file["format"] as? String ?? ""
-
-                return name.lowercased().hasSuffix(".mp4")
-                    && !name.lowercased().contains("_thumb")
-                    && format.lowercased().contains("mpeg4")
-            }
-
-            guard let filename = video?["name"] as? String,
-                  let encoded = filename.addingPercentEncoding(
-                    withAllowedCharacters: .urlPathAllowed
-                  ),
-                  let videoURL = URL(
-                    string: "https://archive.org/download/\(movie.id)/\(encoded)"
-                  ) else {
-                message = "لا يوجد فيديو MP4 متاح لهذا الفيلم"
+            guard
+                let root = json as? [String: Any],
+                let files = root["files"] as? [[String: Any]]
+            else {
+                message = "تعذر الحصول على ملفات الفيلم"
                 return
             }
 
-            player = AVPlayer(url: videoURL)
-            player?.play()
+            let video = files.first { file in
+
+                let name = file["name"] as? String ?? ""
+
+                return name.lowercased().hasSuffix(".mp4")
+                    && !name.lowercased().contains("_thumb")
+            }
+
+            guard let filename = video?["name"] as? String else {
+                message = "لا يوجد فيديو MP4 متاح"
+                return
+            }
+
+            let encodedFilename = filename
+                .addingPercentEncoding(
+                    withAllowedCharacters: .urlPathAllowed
+                ) ?? filename
+
+            guard let videoURL = URL(
+                string: "https://archive.org/download/\(movie.id)/\(encodedFilename)"
+            ) else {
+                message = "رابط الفيديو غير صالح"
+                return
+            }
+
+            let newPlayer = AVPlayer(url: videoURL)
+
+            player?.pause()
+            player = newPlayer
+            newPlayer.play()
+
             message = ""
 
         } catch {
-            message = "تعذر تشغيل الفيديو"
+            message = "فشل تشغيل الفيديو"
         }
+    }
+
+    func stopPlayer() {
+        player?.pause()
+        player = nil
     }
 }
 
+// MARK: - Main Application
+
+@main
 struct SHUAIBMoviesApp: App {
+
     var body: some Scene {
         WindowGroup {
             ContentView()
@@ -125,98 +193,205 @@ struct SHUAIBMoviesApp: App {
     }
 }
 
+// MARK: - Main Screen
+
 struct ContentView: View {
+
     @StateObject private var model = MovieSearchModel()
     @State private var query = ""
 
     var body: some View {
+
         NavigationStack {
+
             ZStack {
-                Color(red: 0.025, green: 0.035, blue: 0.07)
-                    .ignoresSafeArea()
+
+                Color(
+                    red: 0.025,
+                    green: 0.035,
+                    blue: 0.07
+                )
+                .ignoresSafeArea()
 
                 ScrollView {
-                    VStack(spacing: 20) {
-                        Text("SHUAIB MOVIES")
-                            .font(.largeTitle.bold())
-                            .foregroundColor(.blue)
 
-                        Text("اكتشف الأفلام المجانية")
-                            .foregroundColor(.white)
+                    VStack(spacing: 22) {
 
-                        HStack {
-                            TextField("اكتب اسم الفيلم...", text: $query)
+                        // Logo
+
+                        VStack(spacing: 8) {
+
+                            Image(systemName: "play.rectangle.fill")
+                                .font(.system(size: 55))
+                                .foregroundColor(.blue)
+
+                            Text("SHUAIB MOVIES")
+                                .font(.largeTitle.bold())
                                 .foregroundColor(.white)
-                                .padding()
+
+                            Text("اكتشف عالم الأفلام")
+                                .foregroundColor(.gray)
+                        }
+                        .padding(.top, 30)
+
+                        // Search
+
+                        HStack(spacing: 10) {
+
+                            TextField(
+                                "ابحث عن فيلم...",
+                                text: $query
+                            )
+                            .foregroundColor(.white)
+                            .padding()
+                            .textInputAutocapitalization(.never)
+                            .autocorrectionDisabled()
 
                             Button {
                                 Task {
                                     await model.search(query)
                                 }
                             } label: {
+
                                 Image(systemName: "magnifyingglass")
+                                    .font(.title2)
                                     .foregroundColor(.white)
-                                    .padding()
+                                    .padding(15)
                                     .background(Color.blue)
                                     .cornerRadius(12)
                             }
+                            .disabled(model.loading)
                         }
-                        .background(Color.white.opacity(0.1))
-                        .cornerRadius(12)
+                        .background(
+                            Color.white.opacity(0.09)
+                        )
+                        .cornerRadius(14)
+
+                        // Loading
 
                         if model.loading {
-                            ProgressView()
+
+                            ProgressView("جاري البحث...")
                                 .tint(.blue)
+                                .foregroundColor(.white)
                         }
 
-                        Text(model.message)
-                            .foregroundColor(.orange)
+                        // Messages
+
+                        if !model.message.isEmpty {
+
+                            Text(model.message)
+                                .foregroundColor(.orange)
+                                .multilineTextAlignment(.center)
+                        }
+
+                        // Video Player
 
                         if let player = model.player {
-                            VideoPlayer(player: player)
-                                .frame(height: 230)
-                                .cornerRadius(14)
-                        }
 
-                        ForEach(model.movies) { movie in
-                            Button {
-                                Task {
-                                    await model.play(movie)
+                            VStack(alignment: .leading) {
+
+                                Text("مشغل SHUAIB")
+                                    .font(.headline)
+                                    .foregroundColor(.white)
+
+                                VideoPlayer(player: player)
+                                    .frame(height: 230)
+                                    .cornerRadius(14)
+
+                                Button("إيقاف الفيديو") {
+                                    model.stopPlayer()
                                 }
-                            } label: {
-                                HStack {
-                                    Image(systemName: "film")
-                                        .font(.largeTitle)
-                                        .foregroundColor(.blue)
-
-                                    VStack(alignment: .leading) {
-                                        Text(movie.title)
-                                            .font(.headline)
-                                            .foregroundColor(.white)
-
-                                        Text(movie.year)
-                                            .foregroundColor(.gray)
-
-                                        Text("مجاني - حسب الترخيص")
-                                            .font(.caption)
-                                            .foregroundColor(.green)
-                                    }
-
-                                    Spacer()
-
-                                    Image(systemName: "play.circle.fill")
-                                        .font(.title)
-                                        .foregroundColor(.blue)
-                                }
-                                .padding()
-                                .background(Color.white.opacity(0.08))
-                                .cornerRadius(14)
+                                .foregroundColor(.red)
                             }
                         }
 
-                        Text("المصادر: Internet Archive")
-                            .font(.caption)
-                            .foregroundColor(.gray)
+                        // Search Results
+
+                        if !model.movies.isEmpty {
+
+                            HStack {
+
+                                Text("نتائج البحث")
+                                    .font(.title2.bold())
+                                    .foregroundColor(.white)
+
+                                Spacer()
+
+                                Text("\(model.movies.count) فيلم")
+                                    .foregroundColor(.gray)
+                            }
+
+                            ForEach(model.movies) { movie in
+
+                                Button {
+
+                                    Task {
+                                        await model.play(movie)
+                                    }
+
+                                } label: {
+
+                                    HStack(spacing: 15) {
+
+                                        Image(systemName: "film")
+                                            .font(.system(size: 35))
+                                            .foregroundColor(.blue)
+
+                                        VStack(alignment: .leading, spacing: 7) {
+
+                                            Text(movie.title)
+                                                .font(.headline)
+                                                .foregroundColor(.white)
+                                                .multilineTextAlignment(.leading)
+
+                                            Text(movie.year)
+                                                .font(.subheadline)
+                                                .foregroundColor(.gray)
+
+                                            Text("شاهد إذا كان متاحاً مجاناً")
+                                                .font(.caption)
+                                                .foregroundColor(.green)
+                                        }
+
+                                        Spacer()
+
+                                        Image(
+                                            systemName: "play.circle.fill"
+                                        )
+                                        .font(.system(size: 30))
+                                        .foregroundColor(.blue)
+                                    }
+                                    .padding()
+                                    .background(
+                                        Color.white.opacity(0.08)
+                                    )
+                                    .cornerRadius(15)
+                                }
+                            }
+                        }
+
+                        // Footer
+
+                        VStack(spacing: 8) {
+
+                            Text("SHUAIB MOVIES")
+                                .foregroundColor(.blue)
+                                .font(.headline)
+
+                            Text("© 2026 SHUAIB")
+                                .foregroundColor(.gray)
+
+                            Text("المصدر: Internet Archive")
+                                .foregroundColor(.gray)
+                                .font(.caption)
+
+                            Text("المشاهدة تعتمد على توفر المحتوى وترخيصه.")
+                                .foregroundColor(.gray)
+                                .font(.caption)
+                                .multilineTextAlignment(.center)
+                        }
+                        .padding(.top, 25)
                     }
                     .padding()
                 }
