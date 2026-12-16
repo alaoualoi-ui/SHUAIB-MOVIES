@@ -138,7 +138,6 @@ final class MovieSearchModel: ObservableObject {
             }
 
             let video = files.first { file in
-
                 let name = file["name"] as? String ?? ""
 
                 return name.lowercased().hasSuffix(".mp4")
@@ -150,10 +149,9 @@ final class MovieSearchModel: ObservableObject {
                 return
             }
 
-            let encodedFilename = filename
-                .addingPercentEncoding(
-                    withAllowedCharacters: .urlPathAllowed
-                ) ?? filename
+            let encodedFilename = filename.addingPercentEncoding(
+                withAllowedCharacters: .urlPathAllowed
+            ) ?? filename
 
             guard let videoURL = URL(
                 string: "https://archive.org/download/\(movie.id)/\(encodedFilename)"
@@ -200,24 +198,26 @@ struct ContentView: View {
     @StateObject private var model = MovieSearchModel()
     @State private var query = ""
 
+    private let backgroundColor = Color(
+        red: 0.025,
+        green: 0.035,
+        blue: 0.07
+    )
+
     var body: some View {
 
         NavigationStack {
 
             ZStack {
 
-                Color(
-                    red: 0.025,
-                    green: 0.035,
-                    blue: 0.07
-                )
-                .ignoresSafeArea()
+                backgroundColor
+                    .ignoresSafeArea()
 
                 ScrollView {
 
                     VStack(spacing: 22) {
 
-                        // Logo
+                        // LOGO
 
                         VStack(spacing: 8) {
 
@@ -234,7 +234,7 @@ struct ContentView: View {
                         }
                         .padding(.top, 30)
 
-                        // Search
+                        // SEARCH BAR
 
                         HStack(spacing: 10) {
 
@@ -246,11 +246,13 @@ struct ContentView: View {
                             .padding()
                             .textInputAutocapitalization(.never)
                             .autocorrectionDisabled()
+                            .submitLabel(.search)
+                            .onSubmit {
+                                searchMovie(query)
+                            }
 
                             Button {
-                                Task {
-                                    await model.search(query)
-                                }
+                                searchMovie(query)
                             } label: {
 
                                 Image(systemName: "magnifyingglass")
@@ -262,12 +264,87 @@ struct ContentView: View {
                             }
                             .disabled(model.loading)
                         }
-                        .background(
-                            Color.white.opacity(0.09)
-                        )
+                        .background(Color.white.opacity(0.09))
                         .cornerRadius(14)
 
-                        // Loading
+                        // MOVIE CATEGORIES
+
+                        VStack(alignment: .leading, spacing: 14) {
+
+                            Text("تصنيفات الأفلام")
+                                .font(.title2.bold())
+                                .foregroundColor(.white)
+
+                            // ADULT THEMES
+
+                            Button {
+                                searchMovie(
+                                    "horror OR thriller OR crime OR drama"
+                                )
+                            } label: {
+
+                                HStack(spacing: 14) {
+
+                                    Image(systemName: "18.circle.fill")
+                                        .font(.system(size: 35))
+
+                                    VStack(alignment: .leading, spacing: 5) {
+
+                                        Text("أفلام +18")
+                                            .font(.headline)
+
+                                        Text("رعب • إثارة • جريمة • دراما")
+                                            .font(.caption)
+                                            .foregroundColor(.white.opacity(0.8))
+                                    }
+
+                                    Spacer()
+
+                                    Image(systemName: "chevron.left")
+                                }
+                                .foregroundColor(.white)
+                                .padding()
+                                .frame(maxWidth: .infinity)
+                                .background(Color.red.opacity(0.75))
+                                .cornerRadius(15)
+                            }
+                            .disabled(model.loading)
+
+                            // ROMANCE
+
+                            Button {
+                                searchMovie("romance")
+                            } label: {
+
+                                HStack(spacing: 14) {
+
+                                    Image(systemName: "heart.fill")
+                                        .font(.system(size: 30))
+
+                                    VStack(alignment: .leading, spacing: 5) {
+
+                                        Text("أفلام رومانسية")
+                                            .font(.headline)
+
+                                        Text("حب • رومانسية • علاقات")
+                                            .font(.caption)
+                                            .foregroundColor(.white.opacity(0.8))
+                                    }
+
+                                    Spacer()
+
+                                    Image(systemName: "chevron.left")
+                                }
+                                .foregroundColor(.white)
+                                .padding()
+                                .frame(maxWidth: .infinity)
+                                .background(Color.pink.opacity(0.75))
+                                .cornerRadius(15)
+                            }
+                            .disabled(model.loading)
+                        }
+
+                        // LOADING
 
                         if model.loading {
 
@@ -276,7 +353,7 @@ struct ContentView: View {
                                 .foregroundColor(.white)
                         }
 
-                        // Messages
+                        // MESSAGES
 
                         if !model.message.isEmpty {
 
@@ -285,11 +362,11 @@ struct ContentView: View {
                                 .multilineTextAlignment(.center)
                         }
 
-                        // Video Player
+                        // VIDEO PLAYER
 
                         if let player = model.player {
 
-                            VStack(alignment: .leading) {
+                            VStack(alignment: .leading, spacing: 12) {
 
                                 Text("مشغل SHUAIB")
                                     .font(.headline)
@@ -306,7 +383,7 @@ struct ContentView: View {
                             }
                         }
 
-                        // Search Results
+                        // SEARCH RESULTS
 
                         if !model.movies.isEmpty {
 
@@ -338,7 +415,10 @@ struct ContentView: View {
                                             .font(.system(size: 35))
                                             .foregroundColor(.blue)
 
-                                        VStack(alignment: .leading, spacing: 7) {
+                                        VStack(
+                                            alignment: .leading,
+                                            spacing: 7
+                                        ) {
 
                                             Text(movie.title)
                                                 .font(.headline)
@@ -371,7 +451,7 @@ struct ContentView: View {
                             }
                         }
 
-                        // Footer
+                        // INFORMATION
 
                         VStack(spacing: 8) {
 
@@ -386,10 +466,19 @@ struct ContentView: View {
                                 .foregroundColor(.gray)
                                 .font(.caption)
 
-                            Text("المشاهدة تعتمد على توفر المحتوى وترخيصه.")
-                                .foregroundColor(.gray)
-                                .font(.caption)
-                                .multilineTextAlignment(.center)
+                            Text(
+                                "التصنيفات كلمات بحث وليست تصنيفاً عمرياً مؤكداً."
+                            )
+                            .foregroundColor(.gray)
+                            .font(.caption)
+                            .multilineTextAlignment(.center)
+
+                            Text(
+                                "المشاهدة تعتمد على توفر المحتوى وترخيصه."
+                            )
+                            .foregroundColor(.gray)
+                            .font(.caption)
+                            .multilineTextAlignment(.center)
                         }
                         .padding(.top, 25)
                     }
@@ -399,5 +488,16 @@ struct ContentView: View {
             .toolbar(.hidden)
         }
         .preferredColorScheme(.dark)
+    }
+
+    // MARK: - Search Action
+
+    private func searchMovie(_ term: String) {
+
+        query = term
+
+        Task {
+            await model.search(term)
+        }
     }
 }
